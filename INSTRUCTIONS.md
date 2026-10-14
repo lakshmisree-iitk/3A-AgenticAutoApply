@@ -53,14 +53,95 @@ What the bot does with these, automatically:
 - Answers work-authorization Yes/No with Yes (sponsorship questions use
   your sponsorship answer, never confused with each other).
 - Answers relocation Yes, in-office comfort Yes (or the text version).
-- Fills compensation with the midpoint of the job's posted pay range
-  (taken from the job file's `pay_range`).
+- Answers "do you require sponsorship" with Yes — H-1B transfer.
+- Answers non-compete No; highest degree = Master's, M.S. in Analytics,
+  Georgia Tech.
+- Fills compensation per the policy below (not the old midpoint rule).
 - Leaves referrer/employee-name boxes blank (you have no referrer).
+- Skips optional EEO, or answers "Prefer not to specify".
 
-Anything else sensitive or unfamiliar parks as a question for you —
-nothing is ever guessed.
+Missing keys are filled from her standing defaults (her explicit words);
+keys you set are never overwritten. Anything else sensitive or
+unfamiliar parks as a question for you — nothing is ever guessed.
 
-## 2. Applying to one job
+Also copy the blocklist example (git-ignored, never committed):
+
+```bash
+cp blocklist.example.yaml blocklist.yaml
+```
+
+## 2. The job policy (enforced before/during every run)
+
+Every `agent` run follows Sree's standing rules, in this order —
+verification steps come before any form filling:
+
+1. **Blocklist.** Never apply to Starr while that process is live;
+   respect re-application cooldowns (e.g. Ramp's 100-day rule, counted
+   from `last_applied` in `blocklist.yaml`). Violations mark the job
+   `rejected` — the browser never opens.
+2. **Posting live.** The run stops if the page shows no application
+   form (posting removed/closed).
+3. **Sponsorship hard gate.** The posting text is scanned for explicit
+   no-sponsorship language ("unable to sponsor", "no visa sponsorship"),
+   citizenship/PR-only language, and clearance-required language.
+   Any hit → job `rejected` with the reason. Silent or affirmative
+   postings pass.
+4. **Compensation.** From the job file's `pay_range` max:
+   - max ≤ ~$130K → enter the max.
+   - max below her $190K floor → park and ask her (unless you passed
+     `--apply-anyway` for that run).
+   - max $190K–$250K → enter her $200K preferred (capped at the max).
+   - max $250K–$300K → enter ~$250K.
+   - max $300K+ → park and ask her for the figure.
+   - no posted range → the reasoner decides from your standing answers.
+5. **Resume verification.** Before uploading, the bot checks the tailored
+   PDF is exactly 1 page and its Prudential title line is the official
+   base title (never the target role). A bad resume fails the run loudly
+   instead of shipping. Quant/trading/risk/finance roles use the quant
+   base title; everything else the DS/AI base title.
+6. **Submit verification.** A submit click is verified against
+   confirmation markers; on a silent failure the bot verifies nothing
+   went through, then retries the verification up to 3 times with small
+   variations — never a blind re-click.
+7. **Tracker.** Every outcome (rejected / parked / submitted / failed)
+   is appended to `runs/tracker.csv` with a timestamp.
+
+See the plan for any job without opening a browser:
+
+```bash
+python -m applybot agent --job jobs/x.yaml --plan
+```
+
+Per-run override of the compensation floor only (her explicit call for
+that job — nothing else changes):
+
+```bash
+python -m applybot agent --job jobs/x.yaml --apply-anyway [--submit]
+```
+
+## 3. Bot challenges (CAPTCHA / Cloudflare)
+
+If the page shows a reCAPTCHA, hCaptcha, Cloudflare check, or any
+"verify you are human" wall, the agent pauses and keeps a **headed**
+browser open:
+
+```bash
+python -m applybot agent --job jobs/x.yaml --headed
+# BOT CHALLENGE: recaptcha detected. The agent is paused.
+# Solve it in the open window; the bot resumes automatically once it
+# clears, then re-snapshots before acting.
+```
+
+- In a headless run the bot can't show you the window, so it parks and
+  tells you to re-run with `--headed`.
+- Nothing is ever submitted through an active challenge — the submit
+  click is refused while one is present.
+- Optional: an external solving-service hook is stubbed. It reads
+  `TWOCAPTCHA_KEY` from the environment at runtime only; the key is
+  never written to disk or committed. Supervised solving stays the
+  default.
+
+## 4. Applying to one job
 
 For each job Sree picks:
 
@@ -99,7 +180,7 @@ python -m applybot apply --job jobs/eliseai-junior-research-scientist.yaml
 
 Every run is logged with screenshots under `runs/<job-id>/<timestamp>/`.
 
-## 4. Agent loop with explicit submit (Sree's call, 2026-09-26)
+## 5. Agent loop with explicit submit (Sree's call, 2026-09-26)
 
 The generic agent loop (`agent` command) reasons over each page with the
 LLM and acts. By default it always parks at review and never submits.
@@ -133,16 +214,27 @@ Rules that always hold:
   code, not just the prompt).
 - The `signin` profile dir keeps your login between runs on that machine.
 
-## 5. Scaling to many jobs
+## 6. Scaling to many jobs: the fleet
 
 ```bash
-# Add one YAML per job under jobs/, then loop:
+# Run jobs/*.yaml across 3 parallel worker agents, each with an
+# isolated browser profile (never shared, so no profile-lock fights):
 source .venv/bin/activate
-for j in jobs/*.yaml; do
-  python -m applybot apply --job "$j" --park
-done
-# Review each with `status`, answer what's parked, then run without --park.
+export GEMINI_API_KEY="..."   # runtime only; never stored or committed
+python -m applybot fleet jobs/*.yaml --workers 3
 ```
+
+- Workers default to park-at-review; add `--submit` to let them submit
+  (explicit opt-in, same hard guards as a single run).
+- Add `--apply-anyway` to pass the compensation-floor override through.
+- Add `--profile ~/.applybot/base` to give each worker an isolated
+  `<base>-fleet-<i>` persistent profile.
+- The supervisor streams per-worker status and writes
+  `runs/fleet-<timestamp>/summary.json` with per-job outcomes
+  (`submitted` / `parked` / `rejected` / `failed` + reason), including
+  policy rejections (sponsorship gate, blocklist, comp floor).
+- Every worker keeps the hard guards: no submit without `--submit`,
+  sensitive fields never guessed, password fields never filled.
 
 Rules that always hold:
 - Only jobs Sree names get a YAML. No auto-discovery, no broad applying.

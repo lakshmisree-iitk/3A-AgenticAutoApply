@@ -1,2 +1,3 @@
 playwright>=1.40
 pyyaml>=6.0
+pypdf>=4.0  # resume pre-upload verification (1 page + official title)

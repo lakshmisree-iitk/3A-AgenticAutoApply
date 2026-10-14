@@ -4,12 +4,22 @@
   apply --job jobs/x.json  fill the form; auto-submits when clean
                            (--park to stop at review instead)
   agent --job jobs/x.yaml [--park-like default] [--submit] [--profile DIR]
+                           [--plan] [--apply-anyway]
                            run the generic perceive->reason->act->verify loop.
                            Parks at review by default; --submit is the
                            explicit opt-in that lets it click submit/apply
                            (submits for real, verified against confirmation
                            markers). --profile keeps a persistent browser
                            profile so a manual sign-in survives between runs.
+                           --plan prints the rule-based plan and exits.
+                           --apply-anyway is her explicit per-run override
+                           of the compensation-floor park (nothing else).
+  fleet jobs/*.yaml [--workers N] [--submit] [--apply-anyway]
+                           run jobs across parallel worker agents, each with
+                           an isolated browser profile. Streams per-worker
+                           status; writes runs/fleet-<ts>/summary.json.
+                           --submit / --apply-anyway pass through to workers
+                           only when explicitly given here.
   signin --job jobs/x.yaml --profile DIR
                            open the job page in a persistent profile so YOU
                            sign in yourself (the bot never touches passwords)
@@ -62,6 +72,31 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--profile", default=None,
                    help="persistent browser profile dir; keeps your "
                         "sign-in between runs (use with signin first)")
+    p.add_argument("--plan", action="store_true",
+                   help="print the rule-based plan for this job and exit "
+                        "(no browser)")
+    p.add_argument("--apply-anyway", action="store_true",
+                   help="explicit per-run override of the compensation-floor "
+                        "park for this job only (nothing else)")
+
+    p = sub.add_parser("fleet",
+                       help="run jobs across parallel worker agents, each "
+                            "with an isolated browser profile")
+    p.add_argument("jobs", nargs="+", help="job spec paths (globs work)")
+    p.add_argument("--workers", type=int, default=2,
+                   help="parallel workers (default 2)")
+    p.add_argument("--submit", action="store_true",
+                   help="explicit opt-in: passed to workers; they may "
+                        "click submit/apply (submits for real)")
+    p.add_argument("--apply-anyway", action="store_true",
+                   help="explicit per-run override of the compensation-floor "
+                        "park, passed to workers")
+    p.add_argument("--profile", default=None,
+                   help="base persistent profile dir; each worker gets an "
+                        "isolated <base>-fleet-<i> copy (never shared)")
+    p.add_argument("--max-steps", type=int, default=12,
+                   help="cap on perceive/reason/act cycles per worker")
+    p.add_argument("--headed", action="store_true", help="show browsers")
 
     p = sub.add_parser("signin",
                        help="open the job page in a persistent profile so "
@@ -117,7 +152,15 @@ def main(argv: list[str] | None = None) -> int:
         from applybot.agent import run_agent
         run_agent(args.job, headless=not args.headed,
                   max_steps=args.max_steps, allow_submit=args.submit,
-                  user_data_dir=args.profile)
+                  user_data_dir=args.profile, show_plan=args.plan,
+                  apply_anyway=args.apply_anyway)
+        return 0
+
+    if args.cmd == "fleet":
+        from applybot.coordinator import run_fleet
+        run_fleet(args.jobs, workers=args.workers, submit=args.submit,
+                  apply_anyway=args.apply_anyway, profile=args.profile,
+                  max_steps=args.max_steps, headed=args.headed)
         return 0
 
     if args.cmd == "signin":

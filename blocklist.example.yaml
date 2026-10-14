@@ -1,0 +1,11 @@
+# Blocklist: companies the bot must never apply to, and re-application
+# cooldowns. Copy to blocklist.yaml and edit. blocklist.yaml is
+# git-ignored: never commit it.
+companies:
+  - name: "Starr"
+    reason: "active interview process — never apply while it is live"
+reapply_rules:
+  - company: "Ramp"
+    last_applied: "2026-06-30"   # YYYY-MM-DD of her last application
+    cooldown_days: 100
+    reason: "Ramp 100-day re-application rule"

@@ -209,5 +209,6 @@ __marimo__/
 # applybot: personal data, never commit
 profile.yaml
 standing.yaml
+blocklist.yaml
 state/
 runs/

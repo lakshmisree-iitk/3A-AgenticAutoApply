@@ -174,4 +174,13 @@ without standing answers, leave referrer fields blank.
   always parks at review; adapters/ registry is now a documented
   temporary scaffold.
 - [ ] Phase 3 — memory: answer log, standing-answer proposals
-- [ ] Phase 4 — hardening for 24/7 operation
+- [x] Phase 4 — Pachu-style upgrades (2026-10-13):
+  `planner.py` (rule-based plan, verification before filling, replans on
+  failure, persisted under state["plan"]); `challenge.py` (typed
+  reCAPTCHA/hCaptcha/Cloudflare detection, supervised headed solving,
+  stubbed TWOCAPTCHA_KEY hook; never submits through a challenge);
+  `job_policy.py` (sponsorship hard gate, compensation bands, standing
+  answers, blocklist, resume 1-page + official-title verification,
+  bounded submit retries, tracker CSV); `coordinator.py` (`fleet`
+  command: parallel workers, isolated profiles, summary.json with
+  policy rejections aggregated). CLI: `agent --plan`, `--apply-anyway`.
