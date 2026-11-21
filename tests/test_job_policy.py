@@ -52,45 +52,62 @@ def test_gate_affirmative_passes():
 
 
 # -- 2. compensation ---------------------------------------------------
+# Sree, Nov 20, 2026: comp NEVER parks. Posted range -> top of the
+# range; no range -> her preferred $200K; optional field -> blank
+# (compensation_field_value). The old bands (below-floor park, $250K
+# band, $300K+ park) are retired.
 
 def test_comp_low_max_enters_max():
     assert P.compensation_answer(120_000) == ("enter", 120_000)
     print("comp low max: OK")
 
 
-def test_comp_below_floor_parks():
-    action, reason = P.compensation_answer(150_000)
-    assert action == "park" and "floor" in reason, (action, reason)
-    print("comp below floor parks: OK")
+def test_comp_below_floor_enters_max():
+    # The floor is a recorded preference, not a gate: no park.
+    assert P.compensation_answer(150_000) == ("enter", 150_000)
+    print("comp below floor enters max: OK")
 
 
-def test_comp_apply_anyway_overrides_floor():
+def test_comp_apply_anyway_accepted_but_noop():
     assert P.compensation_answer(150_000, apply_anyway=True) == (
         "enter", 150_000)
-    print("comp apply-anyway: OK")
+    print("comp apply-anyway accepted: OK")
 
 
-def test_comp_mid_band_prefers_200k():
-    assert P.compensation_answer(220_000) == ("enter", 200_000)
-    assert P.compensation_answer(195_000) == ("enter", 195_000)  # capped at max
-    print("comp mid band: OK")
+def test_comp_mid_band_enters_top_of_range():
+    assert P.compensation_answer(220_000) == ("enter", 220_000)
+    assert P.compensation_answer(195_000) == ("enter", 195_000)
+    print("comp mid band top of range: OK")
 
 
-def test_comp_250k_band():
-    assert P.compensation_answer(280_000) == ("enter", 250_000)
-    print("comp 250k band: OK")
+def test_comp_250k_band_enters_top_of_range():
+    assert P.compensation_answer(280_000) == ("enter", 280_000)
+    print("comp 250k band top of range: OK")
 
 
-def test_comp_300k_plus_parks():
-    action, reason = P.compensation_answer(480_000)
-    assert action == "park" and "Sree" in reason, (action, reason)
-    print("comp 300k+ parks: OK")
+def test_comp_300k_plus_enters_max():
+    # The $300K+ park is retired: enter the top of the range.
+    assert P.compensation_answer(480_000) == ("enter", 480_000)
+    print("comp 300k+ enters max: OK")
 
 
-def test_comp_no_range_parks():
-    action, _ = P.compensation_answer(None)
-    assert action == "park"
-    print("comp no range: OK")
+def test_comp_no_range_enters_preferred():
+    assert P.compensation_answer(None) == ("enter", 200_000)
+    print("comp no range preferred: OK")
+
+
+def test_comp_never_parks():
+    for mx in (None, 90_000, 150_000, 220_000, 280_000, 480_000):
+        action, _ = P.compensation_answer(mx)
+        assert action == "enter", mx
+    print("comp never parks: OK")
+
+
+def test_comp_field_value_optional_blank():
+    assert P.compensation_field_value(False, "250000") is None
+    assert P.compensation_field_value(True, "250000") == "250000"
+    assert P.compensation_field_value(True, None) is None
+    print("comp field value optional blank: OK")
 
 
 # -- 3. standing answers ------------------------------------------------
@@ -106,6 +123,10 @@ def test_standing_defaults_never_overwrite():
     assert merged["non_compete"] == "No"
     assert merged["referrer"] == ""  # blank, never parked
     assert "Georgia Institute of Technology" in merged["highest_degree"]
+    # Standard attestations are authorized by her instruction to apply
+    # (Sree, Nov 20) and ground in standing answers.
+    assert merged["certify_truthful"] == "Yes"
+    assert merged["agree_application_terms"] == "Yes"
     print("standing defaults: OK")
 
 
@@ -241,6 +262,91 @@ def test_tracker_appends():
     print("tracker csv: OK")
 
 
+def test_posting_open_and_closed():
+    assert P.posting_is_open("Apply now — we are hiring!")
+    assert not P.posting_is_open(
+        "This job posting is no longer available.")
+    assert not P.posting_is_open("Sorry, this position has been filled.")
+    print("posting open/closed: OK")
+
+
+def test_duplicate_application():
+    assert P.is_duplicate_application(
+        "You have already applied for this position.")
+    assert not P.is_duplicate_application("Thank you for applying!")
+    print("duplicate application: OK")
+
+
+def test_verify_role_match():
+    ok, _ = P.verify_role_match(
+        "Senior Data Scientist, Sports Search Vertical",
+        "Google Search — Sports Search Vertical, New York",
+        "Senior Data Scientist, Sports Search Vertical", "Google")
+    assert ok
+    ok, why = P.verify_role_match(
+        "Senior Data Scientist, Web Quality",
+        "Google Search — Web Quality and AI Context Engineering",
+        "Senior Data Scientist, Sports Search Vertical", "Google")
+    assert not ok and "sports" in why and "vertical" in why, why
+    # No discriminators: company name on the page is enough.
+    ok, _ = P.verify_role_match("", "Careers at TestCo — apply now",
+                                "Data Scientist", "TestCo")
+    assert ok
+    ok, _ = P.verify_role_match("", "Careers — apply now",
+                                "Data Scientist", "TestCo")
+    assert not ok
+    print("verify role match: OK")
+
+
+def test_default_password_from_env():
+    import os
+    os.environ["APPLYBOT_DEFAULT_PASSWORD"] = "fake-test-password"
+    try:
+        assert P.default_password_from_env() == "fake-test-password"
+    finally:
+        os.environ.pop("APPLYBOT_DEFAULT_PASSWORD", None)
+    try:
+        P.default_password_from_env()
+        raise AssertionError("expected MissingDefaultPassword")
+    except P.MissingDefaultPassword as exc:
+        assert "APPLYBOT_DEFAULT_PASSWORD" in str(exc)
+    print("default password env: OK")
+
+
+def test_solver_key_precedence():
+    import os
+    os.environ["2CAPTCHA_API_KEY"] = "key-new"
+    os.environ["TWOCAPTCHA_KEY"] = "key-old"
+    try:
+        assert P.solver_key_from_env() == "key-new"
+        os.environ.pop("2CAPTCHA_API_KEY")
+        assert P.solver_key_from_env() == "key-old"
+        os.environ.pop("TWOCAPTCHA_KEY")
+        assert P.solver_key_from_env() == ""
+    finally:
+        os.environ.pop("2CAPTCHA_API_KEY", None)
+        os.environ.pop("TWOCAPTCHA_KEY", None)
+    print("solver key precedence: OK")
+
+
+def test_extract_resume_text():
+    tmp = Path(tempfile.mkdtemp(prefix="resume-text-test-"))
+    pdf = tmp / "r.pdf"
+    _make_pdf(pdf, "Senior Data Scientist - AI/ML Engineer")
+    assert "Senior Data Scientist - AI/ML Engineer" in \
+        P.extract_resume_text(str(pdf))
+    assert P.extract_resume_text(str(tmp / "missing.pdf")) == ""
+    print("extract resume text: OK")
+
+
+def test_standing_split_auth_default():
+    merged, _ = P.standing_with_defaults({})
+    assert merged["us_work_authorized"] == "Yes"
+    assert merged["authorized_without_sponsorship"] == "No"
+    assert merged["requires_sponsorship"] == "Yes — H-1B transfer"
+    print("standing split auth: OK")
+
+
 if __name__ == "__main__":
     test_gate_no_sponsorship()
     test_gate_citizenship_only()
@@ -248,12 +354,14 @@ if __name__ == "__main__":
     test_gate_silent_passes()
     test_gate_affirmative_passes()
     test_comp_low_max_enters_max()
-    test_comp_below_floor_parks()
-    test_comp_apply_anyway_overrides_floor()
-    test_comp_mid_band_prefers_200k()
-    test_comp_250k_band()
-    test_comp_300k_plus_parks()
-    test_comp_no_range_parks()
+    test_comp_below_floor_enters_max()
+    test_comp_apply_anyway_accepted_but_noop()
+    test_comp_mid_band_enters_top_of_range()
+    test_comp_250k_band_enters_top_of_range()
+    test_comp_300k_plus_enters_max()
+    test_comp_no_range_enters_preferred()
+    test_comp_never_parks()
+    test_comp_field_value_optional_blank()
     test_standing_defaults_never_overwrite()
     test_blocklist_starr()
     test_blocklist_ramp_cooldown()
@@ -264,4 +372,11 @@ if __name__ == "__main__":
     test_verify_resume_two_pages_fails()
     test_verify_resume_quant_title()
     test_tracker_appends()
+    test_posting_open_and_closed()
+    test_duplicate_application()
+    test_verify_role_match()
+    test_default_password_from_env()
+    test_solver_key_precedence()
+    test_extract_resume_text()
+    test_standing_split_auth_default()
     print("JOB POLICY TESTS PASSED")

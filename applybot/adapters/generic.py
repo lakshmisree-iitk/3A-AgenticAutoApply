@@ -18,6 +18,7 @@ from applybot.perceive import (
     OPT_TEXT_JS,
     VISIBLE_JS,
     _group_options as _perceive_group_options,
+    _is_required,
 )
 from applybot.sensitive import classify
 
@@ -207,6 +208,15 @@ class GenericAdapter:
                     stood = self._standing_text(
                         label, ctype, verdict, detail, standing, pay_range)
                     if stood:
+                        # Compensation is policy-determined: optional
+                        # fields stay blank (Sree, Nov 20).
+                        if verdict == "sensitive" \
+                                and detail == "compensation" \
+                                and not _is_required(el, label, ""):
+                            result.notes.append(
+                                f"left blank (compensation optional): "
+                                f"{label[:60]}")
+                            continue
                         self._apply_answer(el, ctype, stood)
                         result.filled.append(f"{label} -> [standing answer]")
                         continue
@@ -422,12 +432,19 @@ class GenericAdapter:
                 and "sponsor" in low:
             return get("requires_sponsorship")
 
-        # Compensation: midpoint of the job's posted range.
+        # Compensation: the runner-computed higher-end figure (top of the
+        # posted range, or her preferred $200K with no range), set in
+        # standing as compensation_value. The legacy strategy key means
+        # the same now: top of the posted range, not the midpoint.
+        # Raw digits (no "$" or commas) — numeric comp fields reject
+        # formatted text.
         if verdict == "sensitive" and detail == "compensation":
-            if get("compensation_strategy") == "midpoint_of_posted_range" \
+            if get("compensation_value"):
+                return get("compensation_value")
+            if get("compensation_strategy") in (
+                    "top_of_posted_range", "midpoint_of_posted_range") \
                     and pay_range:
-                lo, hi = int(pay_range[0]), int(pay_range[1])
-                return f"${(lo + hi) // 2:,}"
+                return f"{int(pay_range[1])}"
             return None
 
         # In-office / arrangement comfort (open text).

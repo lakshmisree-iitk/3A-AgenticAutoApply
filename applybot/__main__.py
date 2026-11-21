@@ -12,14 +12,19 @@
                            markers). --profile keeps a persistent browser
                            profile so a manual sign-in survives between runs.
                            --plan prints the rule-based plan and exits.
-                           --apply-anyway is her explicit per-run override
-                           of the compensation-floor park (nothing else).
+                           --apply-anyway is retained for compatibility
+                           and no longer does anything (it used to
+                           override the compensation-floor park; comp
+                           never parks now).
   fleet jobs/*.yaml [--workers N] [--submit] [--apply-anyway]
                            run jobs across parallel worker agents, each with
                            an isolated browser profile. Streams per-worker
                            status; writes runs/fleet-<ts>/summary.json.
                            --submit / --apply-anyway pass through to workers
                            only when explicitly given here.
+  check-env                verify the MacBook setup: required env vars,
+                           profile.yaml / standing.yaml, Playwright.
+                           Prints presence only — never values.
   signin --job jobs/x.yaml --profile DIR
                            open the job page in a persistent profile so YOU
                            sign in yourself (the bot never touches passwords)
@@ -78,6 +83,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--apply-anyway", action="store_true",
                    help="explicit per-run override of the compensation-floor "
                         "park for this job only (nothing else)")
+    p.add_argument("--no-auto-signin", action="store_true",
+                   help="do NOT sign in automatically: park at login walls "
+                        "instead of using Google sign-in / default "
+                        "credentials / account creation")
 
     p = sub.add_parser("fleet",
                        help="run jobs across parallel worker agents, each "
@@ -97,6 +106,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--max-steps", type=int, default=12,
                    help="cap on perceive/reason/act cycles per worker")
     p.add_argument("--headed", action="store_true", help="show browsers")
+    p.add_argument("--no-auto-signin", action="store_true",
+                   help="pass through to workers: park at login walls "
+                        "instead of signing in automatically")
+
+    p = sub.add_parser("check-env",
+                       help="verify the MacBook setup: env vars, profile / "
+                            "standing files, Playwright (presence only, "
+                            "never values)")
 
     p = sub.add_parser("signin",
                        help="open the job page in a persistent profile so "
@@ -153,15 +170,63 @@ def main(argv: list[str] | None = None) -> int:
         run_agent(args.job, headless=not args.headed,
                   max_steps=args.max_steps, allow_submit=args.submit,
                   user_data_dir=args.profile, show_plan=args.plan,
-                  apply_anyway=args.apply_anyway)
+                  apply_anyway=args.apply_anyway,
+                  auto_signin=not args.no_auto_signin)
         return 0
 
     if args.cmd == "fleet":
         from applybot.coordinator import run_fleet
         run_fleet(args.jobs, workers=args.workers, submit=args.submit,
                   apply_anyway=args.apply_anyway, profile=args.profile,
-                  max_steps=args.max_steps, headed=args.headed)
+                  max_steps=args.max_steps, headed=args.headed,
+                  auto_signin=not args.no_auto_signin)
         return 0
+
+    if args.cmd == "check-env":
+        import os
+        ok = True
+
+        def _check(label: str, present: bool, required: bool,
+                   hint: str = "") -> None:
+            nonlocal ok
+            mark = "OK      " if present else ("MISSING " if required
+                                               else "not set ")
+            print(f"[{mark}] {label}" + (f" — {hint}" if hint and not present
+                                         else ""))
+            if required and not present:
+                ok = False
+
+        _check("GEMINI_API_KEY (reasoning tier)",
+               bool(os.environ.get("GEMINI_API_KEY", "").strip()), True,
+               "export GEMINI_API_KEY='...' in this shell")
+        _check("APPLYBOT_DEFAULT_PASSWORD (portal sign-in / account creation)",
+               bool(os.environ.get("APPLYBOT_DEFAULT_PASSWORD", "").strip()),
+               True, "export APPLYBOT_DEFAULT_PASSWORD='...' in this shell")
+        _check("2CAPTCHA_API_KEY (optional challenge service)",
+               bool(os.environ.get("2CAPTCHA_API_KEY", "").strip()
+                    or os.environ.get("TWOCAPTCHA_KEY", "").strip()),
+               False, "supervised solving is the default without it")
+        _check("GMAIL_IMAP_USER + GMAIL_IMAP_APP_PASSWORD (email codes)",
+               bool(os.environ.get("GMAIL_IMAP_APP_PASSWORD", "").strip()),
+               False, "app password from myaccount.google.com/apppasswords; "
+                      "without it the bot waits for you to type codes")
+        _check("profile.yaml", Path("profile.yaml").exists(), True,
+               "copy applybot/profile.example.yaml and fill it in")
+        _check("standing.yaml", Path("standing.yaml").exists(), True,
+               "copy applybot/standing.example.yaml and fill it in")
+        try:
+            import playwright  # noqa: F401
+            _check("playwright installed", True, True)
+        except ImportError:
+            _check("playwright installed", False, True,
+                   "pip install -r requirements.txt && "
+                   "python -m playwright install chromium")
+        print()
+        print("check-env: " + ("READY — all required items present."
+                               if ok else
+                               "NOT READY — fix the MISSING items above."))
+        print("Values are never printed here.")
+        return 0 if ok else 1
 
     if args.cmd == "signin":
         from applybot.config import JobSpec

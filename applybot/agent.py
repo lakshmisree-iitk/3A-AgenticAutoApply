@@ -22,11 +22,24 @@ Pachu-style upgrades:
 - planner: a rule-based plan (verification before any form filling)
   persisted in the job state under "plan"; replanned on step failure.
 - challenge: bot challenges (reCAPTCHA/hCaptcha/Cloudflare/human
-  checks) pause the agent for supervised solving; nothing is ever
-  submitted through an active challenge.
+  checks) pause the agent for supervised solving — or the 2Captcha
+  service when a key is configured; nothing is ever submitted
+  through an active challenge.
 - job_policy: Sree's standing rules — sponsorship hard gate,
-  compensation bands, standing answers, blocklist, resume
-  verification, bounded submit retries, tracker CSV.
+  compensation rule (top of the posted range, or her preferred $200K
+  with no range; optional comp fields left blank; comp never parks),
+  standing answers, blocklist, resume verification, bounded submit
+  retries, tracker CSV. Standard legal attestations are authorized by
+  her instruction to apply and are answered only from standing
+  answers; attestations not covered by them still park.
+- signin: login walls are handled, not parked — Google sign-in for
+  Google careers (iPhone approval), default credentials elsewhere,
+  account created when none exists, email verification codes fetched
+  from Gmail.
+- reason: the Gemini tier reasons from her standing answers and the
+  tailored resume's text (Pachu-style: split work-authorization
+  answers, comp bands, resume-grounded free text), and parks ONLY
+  what only she can supply.
 """
 
 from __future__ import annotations
@@ -38,7 +51,9 @@ from dataclasses import asdict
 from applybot import browser as B
 from applybot import challenge as CH
 from applybot import job_policy as policy
+from applybot import otp as OTP
 from applybot import planner
+from applybot import signin as SI
 from applybot.adapters import pick
 from applybot.config import JobSpec, load_profile, load_standing
 from applybot.perceive import (
@@ -47,6 +62,7 @@ from applybot.perceive import (
     VISIBLE_JS,
     snapshot_form,
 )
+from applybot.sensitive import classify as _classify
 from applybot.reason import ReasonError, decide
 from applybot.runner import SUCCESS_MARKERS
 from applybot.sensitive import classify
@@ -209,7 +225,8 @@ def run_agent(job_path: str, headless: bool = True,
               allow_submit: bool = False,
               user_data_dir: str | None = None,
               show_plan: bool = False,
-              apply_anyway: bool = False) -> dict:
+              apply_anyway: bool = False,
+              auto_signin: bool = True) -> dict:
     """Run the generic agent loop. Ends parked at review, unless
     allow_submit=True (explicit --submit opt-in) and the reasoner clicks
     submit as its final action — the click is then verified against
@@ -220,8 +237,13 @@ def run_agent(job_path: str, headless: bool = True,
     to the Gemini reasoner.
 
     show_plan prints the rule-based plan and exits without launching a
-    browser. apply_anyway is Sree's per-run explicit override of the
-    compensation-floor park (nothing else).
+    browser. apply_anyway is retained for backward compatibility and
+    no longer does anything: it used to override the compensation-floor
+    park, and comp never parks now (Sree, Nov 20). auto_signin
+    (default on) lets the agent get past login walls itself — Google
+    sign-in for Google careers, default credentials elsewhere, account
+    created when none exists; --no-auto-signin turns it off and parks
+    at the wall instead.
     """
     job = JobSpec.load(job_path)
     profile = load_profile()
@@ -294,7 +316,11 @@ def run_agent(job_path: str, headless: bool = True,
 
     def _resolve_challenge(page, step_id: str) -> bool:
         """Typed challenge handling. Returns True when the agent may
-        continue, False when it must park (caller raises _Parked)."""
+        continue, False when it must park (caller raises _Parked).
+
+        Order: 2Captcha service when a key is configured, otherwise
+        the supervised wait (she solves it in the headed window).
+        Nothing is ever submitted through an active challenge."""
         ctype = CH.detect(page)
         if not ctype:
             return True
@@ -308,14 +334,36 @@ def run_agent(job_path: str, headless: bool = True,
                 "solve it yourself, then re-run with --headed so you "
                 "can solve it in the open window")
             return False
-        _plan(step_id, "blocked", f"{ctype}: waiting for supervised solve")
-        if CH.supervised_wait(page, ctype, say=say):
-            _plan(step_id, "in_progress", f"{ctype} cleared by user")
+        _plan(step_id, "blocked", f"{ctype}: resolving")
+        if CH.resolve_challenge(page, ctype, say=say):
+            _plan(step_id, "in_progress", f"{ctype} cleared")
             return True
         _plan(step_id, "blocked", f"{ctype} not cleared in time")
         park_field("challenge", f"{ctype} bot challenge",
                    "not cleared within the wait window")
         return False
+
+    def _form_ready(page) -> bool:
+        """The application form is reachable: no login wall and a
+        form snapshot with questions or actions."""
+        try:
+            if B.detect_blockers(page):
+                return False
+            probe = snapshot_form(page)
+            return bool(probe["questions"] or probe["actions"])
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _do_signin(page) -> tuple[str, str]:
+        """One sign-in attempt (Google SSO for Google careers,
+        default credentials elsewhere, account created when none
+        exists, Gmail OTP for emailed codes). Returns
+        ("signed-in"|"parked", detail)."""
+        otp_fetcher = lambda: OTP.wait_for_code(  # noqa: E731
+            timeout_s=120, say=say)
+        return SI.ensure_signed_in(
+            page, job, profile, say=say, headed=not headless,
+            form_ready=_form_ready, otp_fetcher=otp_fetcher)
 
     try:
         with B.launch(headless=headless,
@@ -325,17 +373,40 @@ def run_agent(job_path: str, headless: bool = True,
             _plan("load-page", "done")
             if not _resolve_challenge(page, "load-page"):
                 raise _Parked()
+
+            # -- sign-in: login walls are handled, not parked --
+            # Google SSO for Google careers (iPhone approval), default
+            # credentials elsewhere, account created when none exists.
             blocker = B.detect_blockers(page)
+            if blocker and B.is_login_wall(blocker):
+                if not auto_signin:
+                    _plan("sign-in", "blocked",
+                          "login wall; auto-sign-in is off (--no-auto-signin)")
+                    park_field("sign-in", blocker,
+                               "sign in yourself (signin command) or "
+                               "re-run without --no-auto-signin")
+                    raise _Parked()
+                _plan("sign-in", "in_progress")
+                outcome, why = _do_signin(page)
+                if outcome == "signed-in":
+                    _plan("sign-in", "done", why)
+                    say(f"signed in: {why}")
+                    blocker = B.detect_blockers(page)
+                else:
+                    _plan("sign-in", "blocked", why)
+                    park_field("sign-in", blocker or "login wall", why)
+                    raise _Parked()
             if blocker:
                 say(f"BLOCKED: {blocker}")
                 park_field("blocked", blocker, "page blocker detected")
                 raise _Parked()
+            _plan("sign-in", "done", "no sign-in needed")
 
             adapter = pick(page, job.ats)
             adapter.prepare(page)
             _plan("dismiss-banners", "done")
 
-            # -- policy: verify the posting is live (form actually present) --
+            # -- policy: verify the posting is live and the exact role --
             probe = snapshot_form(page)
             if not probe["questions"] and not probe["actions"]:
                 _plan("verify-posting", "failed",
@@ -343,9 +414,27 @@ def run_agent(job_path: str, headless: bool = True,
                 park_field("posting", "no application form on page",
                            "posting may be removed or closed")
                 raise _Parked()
+            page_text = page.content() or ""
+            if not policy.posting_is_open(page_text):
+                _plan("verify-posting", "failed",
+                      "posting text says the role is closed/expired")
+                park_field("posting", "posting appears closed",
+                           "the page says this role is no longer open")
+                raise _Parked()
+            try:
+                heading = page.locator("h1").first.inner_text(timeout=3000)
+            except Exception:  # noqa: BLE001
+                heading = ""
+            ok, why = policy.verify_role_match(
+                heading, page_text, job.role, job.company)
+            if not ok:
+                _plan("verify-posting", "failed", f"role mismatch: {why}")
+                park_field("posting", "role mismatch",
+                           f"the page is not the exact role named: {why}")
+                raise _Parked()
             _plan("verify-posting", "done",
                   f"{len(probe['questions'])} questions, "
-                  f"{len(probe['actions'])} actions")
+                  f"{len(probe['actions'])} actions; role verified")
 
             # -- policy: sponsorship hard gate on the posting text --
             ok, reason = policy.sponsorship_gate(page.content() or "")
@@ -359,28 +448,20 @@ def run_agent(job_path: str, headless: bool = True,
             _plan("sponsorship-gate", "done", "silent or affirmative")
 
             # -- policy: compensation answer from the posted range --
-            # No posted range: leave it to the reasoner/standing answers
-            # (the loop parks compensation questions it cannot answer).
+            # Sree, Nov 20: comp never parks. Posted range -> top of the
+            # range; no range -> her preferred $200K. Optional comp
+            # fields are left blank at fill time (the reason loop
+            # enforces that per question from the snapshot's required
+            # flag, and the prompt tells the reasoner the same).
             pay_max = job.pay_range[1] if job.pay_range else None
-            if pay_max is None:
-                _plan("comp-check", "done",
-                      "no posted range; reasoner decides from standing answers")
-            else:
-                comp_action, comp_val = policy.compensation_answer(
-                    pay_max, apply_anyway=apply_anyway)
-                if comp_action == "park":
-                    _plan("comp-check", "blocked", str(comp_val))
-                    park_field("compensation",
-                               f"Compensation: {comp_val}", str(comp_val))
-                    raise _Parked()
-                standing = {**standing, "compensation_value": str(comp_val)}
-                override = (apply_anyway
-                            and int(pay_max) < policy.FLOOR_COMP)
-                _plan("comp-check", "done",
-                      f"answer ${int(comp_val):,}"
-                      + (" (apply-anyway override)" if override else ""))
-                say(f"compensation answer: ${int(comp_val):,}"
-                    + (" (apply-anyway override)" if override else ""))
+            comp_action, comp_val = policy.compensation_answer(pay_max)
+            assert comp_action == "enter"  # comp never parks now
+            standing = {**standing, "compensation_value": str(comp_val)}
+            _plan("comp-check", "done",
+                  f"answer ${int(comp_val):,}"
+                  + (" (top of posted range)"
+                     if pay_max is not None else " (preferred, no range)"))
+            say(f"compensation answer: ${int(comp_val):,}")
 
             # -- policy: verify the tailored resume BEFORE upload --
             base = policy.choose_base(job.role)
@@ -392,6 +473,13 @@ def run_agent(job_path: str, headless: bool = True,
                 raise policy.ResumeVerificationError(
                     f"resume failed pre-upload verification: {reason}")
             say(f"resume verified ({base} base): 1 page, official title OK")
+
+            # Resume text grounds the reasoner's free-text answers in
+            # her real work (Pachu-style); "" on any read failure.
+            try:
+                resume_text = policy.extract_resume_text(job.resume_pdf)
+            except Exception:  # noqa: BLE001
+                resume_text = ""
 
             # Tier 1 fast path: safe fields + standing answers + resume
             # upload, deterministic and free. The loop reasons over the rest.
@@ -407,6 +495,7 @@ def run_agent(job_path: str, headless: bool = True,
             last_sig = ""
             idle_steps = 0
             submit_clicked = False
+            signin_attempted = False
             _plan("answer-questions", "in_progress")
             for step in range(1, max_steps + 1):
                 say(f"\n--- step {step} ---")
@@ -434,7 +523,8 @@ def run_agent(job_path: str, headless: bool = True,
                         snapshot, _profile_dict(profile), standing,
                         {"company": job.company, "role": job.role,
                          "pay_range": job.pay_range},
-                        past_answers, step, allow_submit=allow_submit)
+                        past_answers, step, allow_submit=allow_submit,
+                        resume_text=resume_text)
                 except ReasonError as exc:
                     say(f"reasoner error: {exc}")
                     park_field("reasoner", "reasoner error", str(exc)[:200])
@@ -446,8 +536,23 @@ def run_agent(job_path: str, headless: bool = True,
                 if decision.get("notes"):
                     say(f"notes: {decision['notes'][:300]}")
                 if decision.get("blocked"):
-                    say(f"BLOCKED: {decision['blocked']}")
-                    park_field("blocked", str(decision["blocked"])[:200],
+                    blocked = str(decision["blocked"])
+                    # A login wall mid-flow: one sign-in attempt, then
+                    # re-snapshot and continue the loop.
+                    if (auto_signin and not signin_attempted
+                            and ("login" in blocked.lower()
+                                 or "sign in" in blocked.lower())):
+                        signin_attempted = True
+                        say("login wall mid-flow — attempting sign-in once.")
+                        outcome, why = _do_signin(page)
+                        if outcome == "signed-in":
+                            say(f"signed in: {why}")
+                            continue
+                        say(f"sign-in failed: {why}")
+                        park_field("sign-in", blocked[:200], why)
+                        break
+                    say(f"BLOCKED: {blocked}")
+                    park_field("blocked", blocked[:200],
                                "reasoner reported blocked")
                     break
 
@@ -474,6 +579,21 @@ def run_agent(job_path: str, headless: bool = True,
                         continue
                     control = next(c for c in question["controls"]
                                    if c["control_id"] == cid)
+                    # Compensation is policy-determined, never invented:
+                    # optional fields stay blank, required fields get the
+                    # runner-computed figure (top of range / $200K).
+                    # This is the local enforcement of the prompt rule —
+                    # the LLM cannot override it.
+                    verdict, detail = _classify(qtext)
+                    if (verdict, detail) == ("sensitive", "compensation"):
+                        comp_val = policy.compensation_field_value(
+                            question.get("required", True),
+                            standing.get("compensation_value"))
+                        if comp_val is None:
+                            say(f"  blank (compensation optional): "
+                                f"{qtext[:80]}")
+                            continue
+                        f = {**f, "value": comp_val}
                     refusal = _guard_fill(qtext,
                                           f.get("source"), f.get("value"))
                     if refusal:
@@ -542,6 +662,7 @@ def run_agent(job_path: str, headless: bool = True,
             if submit_clicked:
                 say("\nSubmit clicked (--submit): verifying confirmation...")
                 confirmed = False
+                duplicate = False
                 for attempt in range(1, policy.SUBMIT_MAX_RETRIES + 1):
                     if attempt > 1:
                         say(f"retry {attempt}/{policy.SUBMIT_MAX_RETRIES}: "
@@ -558,12 +679,32 @@ def run_agent(job_path: str, headless: bool = True,
                     page.screenshot(
                         path=str(run_dir / f"submitted-attempt{attempt}.png"),
                         full_page=True)
+                    content = page.content() or ""
+                    if policy.is_duplicate_application(content):
+                        duplicate = True
+                        break
                     if policy.verify_submit_markers(
-                            page.content() or "", SUCCESS_MARKERS):
+                            content, SUCCESS_MARKERS):
                         confirmed = True
                         break
                     say(f"attempt {attempt}: no confirmation marker yet")
-                if confirmed:
+                try:
+                    after_url = page.url or ""
+                except Exception:  # noqa: BLE001
+                    after_url = ""
+                if after_url and after_url != job.url:
+                    say(f"navigated after submit: {after_url[:120]}")
+                if duplicate:
+                    store.transition(
+                        job.id, "duplicate",
+                        "site says already applied — not a new submission")
+                    say(f"{job.id}: ALREADY APPLIED (the site says so) — "
+                        f"not counted as a new submission, not retried.")
+                    _plan("review", "done")
+                    _plan("submit-or-park", "done",
+                          "duplicate — already applied")
+                    _track("duplicate", "site says already applied")
+                elif confirmed:
                     store.transition(job.id, "submitted",
                                      "confirmation detected (--submit)")
                     say(f"{job.id}: SUBMITTED and confirmed.")

@@ -13,7 +13,7 @@ submit without the explicit per-run --submit, sensitive fields never
 guessed, password fields never filled. The supervisor streams
 per-worker status and writes runs/fleet-<timestamp>/summary.json with
 per-job outcomes (submitted / parked / rejected / failed + reason),
-aggregating policy rejections (sponsorship gate, blocklist, comp floor)
+aggregating policy rejections (sponsorship gate, blocklist)
 alongside form outcomes.
 """
 
@@ -28,7 +28,7 @@ from pathlib import Path
 
 import yaml
 
-OUTCOME_ORDER = ("submitted", "parked", "rejected", "failed")
+OUTCOME_ORDER = ("submitted", "duplicate", "parked", "rejected", "failed")
 
 
 def partition(jobs: list[str], workers: int) -> list[list[str]]:
@@ -55,9 +55,11 @@ def worker_profile_dir(base: str | None, index: int) -> str | None:
 
 def build_worker_args(job: str, profile_dir: str | None = None,
                       submit: bool = False, apply_anyway: bool = False,
-                      max_steps: int = 12, headed: bool = False) -> list[str]:
+                      max_steps: int = 12, headed: bool = False,
+                      auto_signin: bool = True) -> list[str]:
     """argv for one worker subprocess. --submit and --apply-anyway are
-    passed through only when explicitly given on the fleet command."""
+    passed through only when explicitly given on the fleet command.
+    --no-auto-signin is passed through when auto_signin is False."""
     argv = [sys.executable, "-m", "applybot", "agent",
             "--job", str(job), "--max-steps", str(max_steps)]
     if profile_dir:
@@ -68,6 +70,8 @@ def build_worker_args(job: str, profile_dir: str | None = None,
         argv += ["--submit"]
     if apply_anyway:
         argv += ["--apply-anyway"]
+    if not auto_signin:
+        argv += ["--no-auto-signin"]
     return argv
 
 
@@ -89,6 +93,8 @@ def outcome_for_state(state: str) -> str:
     """Map a terminal job state to a fleet outcome."""
     if state == "submitted":
         return "submitted"
+    if state == "duplicate":
+        return "duplicate"
     if state in ("needs_input", "ready_for_review"):
         return "parked"
     if state == "rejected":
@@ -127,6 +133,7 @@ def _run_worker(tag: str, argv: list[str], cwd: str | Path) -> int:
 def run_fleet(jobs: list[str], workers: int = 2, submit: bool = False,
               apply_anyway: bool = False, profile: str | None = None,
               max_steps: int = 12, headed: bool = False,
+              auto_signin: bool = True,
               cwd: str | Path = ".") -> dict:
     """Run the fleet: partition jobs, launch worker threads, stream
     status, and write runs/fleet-<timestamp>/summary.json. Returns the
@@ -149,7 +156,8 @@ def run_fleet(jobs: list[str], workers: int = 2, submit: bool = False,
                 tag,
                 build_worker_args(job, pdir, submit=submit,
                                   apply_anyway=apply_anyway,
-                                  max_steps=max_steps, headed=headed),
+                                  max_steps=max_steps, headed=headed,
+                                  auto_signin=auto_signin),
                 cwd)
             with lock:
                 results[job] = code
@@ -175,6 +183,7 @@ def run_fleet(jobs: list[str], workers: int = 2, submit: bool = False,
         "workers": len(buckets),
         "submit_enabled": submit,
         "apply_anyway": apply_anyway,
+        "auto_signin": auto_signin,
         "counts": counts,
         "jobs": outcomes,
     }

@@ -152,8 +152,12 @@ without standing answers, leave referrer fields blank.
 - `--park` is the default; submit only on explicit per-run approval.
 - Never fabricate: no answer → park, never invent.
 - Sensitive questions (work auth, sponsorship, citizenship, EEO,
-  background, compensation without a range) park unless a standing
-  answer exists.
+  background, compensation) are filled only from a standing answer —
+  never guessed. Compensation without a posted range uses her
+  preferred $200K; an optional comp field is left blank. Standard
+  legal attestations are authorized by her instruction to apply and
+  are answered only from standing answers; attestations not covered
+  by them still park.
 - Referrer/recruiter/employee-name fields stay blank — never parked,
   never filled.
 - Full reasoning log per run under `runs/<job>/<ts>/` (audit trail).
@@ -179,8 +183,11 @@ without standing answers, leave referrer fields blank.
   failure, persisted under state["plan"]); `challenge.py` (typed
   reCAPTCHA/hCaptcha/Cloudflare detection, supervised headed solving,
   stubbed TWOCAPTCHA_KEY hook; never submits through a challenge);
-  `job_policy.py` (sponsorship hard gate, compensation bands, standing
-  answers, blocklist, resume 1-page + official-title verification,
+  `job_policy.py` (sponsorship hard gate, compensation rule — top of
+  the posted range, preferred $200K with no range, optional field
+  blank, comp never parks — standing answers, blocklist,
+  resume 1-page + official-title verification,
   bounded submit retries, tracker CSV); `coordinator.py` (`fleet`
   command: parallel workers, isolated profiles, summary.json with
-  policy rejections aggregated). CLI: `agent --plan`, `--apply-anyway`.
+  policy rejections aggregated). CLI: `agent --plan`, `--apply-anyway`
+  (retained; no longer affects comp).

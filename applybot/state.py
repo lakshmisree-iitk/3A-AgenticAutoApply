@@ -5,6 +5,8 @@ States: new -> filling -> needs_input -> ready_for_review -> approved
         blocked / failed are terminal without user action.
         rejected is terminal: the policy refused the job (sponsorship
         gate, blocklist, compensation floor) before/without applying.
+        duplicate is terminal: the site says she already applied, so
+        it is not a new submission and is never retried.
 
 state/<job_id>.json holds the current state; runs/<job_id>/<ts>/ holds
 the per-run log and screenshots.
@@ -24,6 +26,7 @@ STATES = (
     "approved",
     "submitting",
     "submitted",
+    "duplicate",
     "blocked",
     "failed",
     "rejected",

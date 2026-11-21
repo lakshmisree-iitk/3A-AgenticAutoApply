@@ -18,6 +18,12 @@ LOGIN_MARKERS = [
 CAPTCHA_MARKERS = ["recaptcha", "hcaptcha", "captcha", "turnstile"]
 
 
+def is_login_wall(reason: str | None) -> bool:
+    """True when a blocker reason is a login wall (sign-in can be
+    attempted) rather than a hard block."""
+    return bool(reason) and "login wall" in reason
+
+
 def detect_blockers(page) -> str | None:
     """Return a blocker reason, or None if the page looks fillable."""
     try:

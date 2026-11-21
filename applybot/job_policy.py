@@ -6,8 +6,10 @@ generic text/config logic.
 
   1. Sponsorship hard gate  - refuse explicit no-sponsorship /
      citizenship-or-PR-only / clearance-required postings.
-  2. Compensation rules     - preferred $200K, floor $190K; banded
-     enter/park answers; --apply-anyway overrides the floor park.
+  2. Compensation rules     - preferred $200K; posted range -> top of
+     the range, optional field -> blank, no range -> preferred $200K.
+     Comp never parks (Sree, Nov 20, 2026); --apply-anyway is kept for
+     compatibility and no longer affects comp.
   3. Standing answers       - her explicit reusable answers; defaults
      fill only keys missing from standing.yaml (never overwritten).
   4. Blocklist              - never Starr; Ramp 100-day re-apply rule.
@@ -91,38 +93,47 @@ def sponsorship_gate(posting_text: str) -> tuple[bool, str]:
 # ------------------------------------------------------------------
 # 2. Compensation rules
 # ------------------------------------------------------------------
+# Sree, Nov 20, 2026 — comp NEVER parks. Her words: "compensation is
+# the easiest — give any higher end number in range that's ok, it's not
+# rocket science, you may also leave blank if there's option." The old
+# bands (below-floor park, $250K band, $300K+ park, once-daily batch
+# ask) are retired. Rule now:
+#   - posted range + comp field REQUIRED -> top of the posted range
+#   - comp field OPTIONAL -> leave blank (enforced per question at
+#     fill time via compensation_field_value, from the snapshot's
+#     required flag)
+#   - no posted range -> her preferred $200K
+# FLOOR_COMP is kept as a recorded preference, not a gate.
 
 PREFERRED_COMP = 200_000
 FLOOR_COMP = 190_000
-_LOW_MAX = 130_000      # range max at/below this -> enter the max
-_MID_MAX = 250_000      # max $250K+ but under $300K -> enter ~$250K
-_HIGH_MAX = 300_000     # max $300K+ -> park and ask her
 
 
 def compensation_answer(pay_max: int | None,
-                        apply_anyway: bool = False) -> tuple[str, int | str]:
+                        apply_anyway: bool = False) -> tuple[str, int]:
     """Decide the compensation answer from the posting's range max.
 
-    Returns ("enter", amount) or ("park", reason-for-her).
-    --apply-anyway overrides only the below-floor park.
+    Always returns ("enter", amount): comp never parks (Sree, Nov 20).
+    With a posted range, enter the top of the range (the higher end);
+    with no posted range, enter her preferred $200K.
+    apply_anyway is retained for backward compatibility and no longer
+    affects comp — it used to override the below-floor park, which no
+    longer exists.
     """
     if pay_max is None:
-        return ("park", "no posted pay range: ask Sree for the figure")
-    pay_max = int(pay_max)
-    if pay_max <= _LOW_MAX:
-        return ("enter", pay_max)
-    if pay_max < FLOOR_COMP:
-        if apply_anyway:
-            return ("enter", pay_max)
-        return ("park",
-                f"range max ${pay_max:,} is below her "
-                f"${FLOOR_COMP:,} floor")
-    if pay_max < _MID_MAX:
-        return ("enter", min(PREFERRED_COMP, pay_max))
-    if pay_max < _HIGH_MAX:
-        return ("enter", _MID_MAX)
-    return ("park",
-            f"range max ${pay_max:,} is $300K+: ask Sree for the figure")
+        return ("enter", PREFERRED_COMP)
+    return ("enter", int(pay_max))
+
+
+def compensation_field_value(required: bool,
+                             compensation_value: str | None) -> str | None:
+    """Value for one compensation field: None (leave blank) when the
+    field is optional, otherwise the runner-computed figure. The
+    snapshot marks each question required or not; when it cannot be
+    told, callers pass required=True (fill it)."""
+    if not required:
+        return None
+    return compensation_value
 
 
 # ------------------------------------------------------------------
@@ -140,8 +151,23 @@ STANDING_DEFAULTS = {
     "non_compete": "No",
     # Referrer fields stay blank: never filled, never parked.
     "referrer": "",
+    # Split work-authorization answers (Pachu-style reasoning):
+    # "Are you authorized to work in the US?" -> Yes.
+    # "Are you authorized to work in the US WITHOUT sponsorship?" -> No.
+    # "Will you require sponsorship?" -> Yes (H-1B transfer).
+    # The three are different questions and must never be confused.
+    "authorized_without_sponsorship": "No",
     # Optional EEO: skip, or "Prefer not to specify".
     "eeo": "Prefer not to specify",
+    # Standard legal attestations (Sree, Nov 20, 2026): her instruction
+    # to apply IS the authorization. The bot may answer ONLY
+    # attestations that are true for her from these standing answers —
+    # application truthfulness (Yes), standard application terms (Yes).
+    # Anything false, unknown, or not covered here (background-check
+    # authorization, arbitration agreement, drug-test consent, consent
+    # to contact her current employer, ...) still parks.
+    "certify_truthful": "Yes",
+    "agree_application_terms": "Yes",
     "highest_degree": ("Master's Degree — M.S. in Analytics, "
                        "Georgia Institute of Technology"),
 }
@@ -356,6 +382,120 @@ def record_tracker_event(csv_path: str | Path, job_id: str, company: str,
 
 
 def solver_key_from_env() -> str:
-    """External challenge-solver key, env var only. Never committed,
-    never written to disk by this module."""
-    return os.environ.get("TWOCAPTCHA_KEY", "").strip()
+    """External challenge-solver key, env var only. 2CAPTCHA_API_KEY
+    takes precedence; TWOCAPTCHA_KEY is the legacy alias. Never
+    committed, never written to disk by this module."""
+    return (os.environ.get("2CAPTCHA_API_KEY", "").strip()
+            or os.environ.get("TWOCAPTCHA_KEY", "").strip())
+
+
+# ------------------------------------------------------------------
+# 8. Default credentials (sign-in intelligence)
+# ------------------------------------------------------------------
+
+class MissingDefaultPassword(Exception):
+    """APPLYBOT_DEFAULT_PASSWORD is not exported."""
+
+
+def default_password_from_env() -> str:
+    """The default password for new/existing company portals, env var
+    only. This is the password Sree saved as her default (the BCG
+    login); the value is never logged, never written to disk, and
+    never committed. Raises MissingDefaultPassword with setup
+    guidance when it is not exported."""
+    password = os.environ.get("APPLYBOT_DEFAULT_PASSWORD", "").strip()
+    if not password:
+        raise MissingDefaultPassword(
+            "APPLYBOT_DEFAULT_PASSWORD is not exported. In the MacBook "
+            "shell before running the bot: "
+            "export APPLYBOT_DEFAULT_PASSWORD='<default password>'. "
+            "The bot never invents a password and never asks for one "
+            "in chat; without it, password sign-ins park."
+        )
+    return password
+
+
+# ------------------------------------------------------------------
+# 9. Posting freshness + exact-role verification (big-tech quality)
+# ------------------------------------------------------------------
+
+CLOSED_MARKERS = (
+    "no longer available",
+    "job is closed",
+    "position has been filled",
+    "this position is no longer accepting",
+    "job posting has expired",
+    "no longer accepting applications",
+    "this job has expired",
+    "this job posting is no longer active",
+    "applications are now closed",
+)
+
+DUPLICATE_MARKERS = (
+    "you have already applied",
+    "already submitted an application",
+    "application already received",
+    "you've already applied",
+    "you already applied",
+)
+
+
+def posting_is_open(page_text: str) -> bool:
+    """False when the page says the posting is closed/expired/filled —
+    the bot must not apply to a dead posting."""
+    text = (page_text or "").lower()
+    return not any(m in text for m in CLOSED_MARKERS)
+
+
+def is_duplicate_application(page_text: str) -> bool:
+    """True when the site says she already applied. A duplicate is
+    NOT a new submission and must never be retried."""
+    text = (page_text or "").lower()
+    return any(m in text for m in DUPLICATE_MARKERS)
+
+
+_GENERIC_ROLE_WORDS = {
+    "senior", "staff", "principal", "lead", "junior", "i", "ii", "iii",
+    "iv", "data", "scientist", "engineer", "manager", "analyst",
+    "developer", "research", "product", "applied", "machine",
+    "learning", "ml", "ai", "remote", "hybrid", "onsite", "on-site",
+}
+
+
+def verify_role_match(heading: str, page_text: str, role: str,
+                      company: str) -> tuple[bool, str]:
+    """Check the page is the EXACT role named (not a neighbouring
+    posting the link drifted to).
+
+    The role's discriminator words — the specialty words once generic
+    title words are stripped (e.g. "Sports", "Search", "Vertical" for
+    "Senior Data Scientist, Sports Search Vertical") — must all
+    appear in the page heading or body. When the role has no
+    discriminators, the company name must appear instead. Returns
+    (True, "") or (False, reason).
+    """
+    hay = f"{heading or ''}\n{page_text or ''}".lower()
+    words = re.findall(r"[a-z0-9]+", (role or "").lower())
+    discriminators = [w for w in words if w not in _GENERIC_ROLE_WORDS]
+    missing = [w for w in discriminators if w not in hay]
+    if discriminators and not missing:
+        return True, ""
+    if discriminators and missing:
+        return False, (f"role words not found on the page: "
+                       f"{', '.join(missing)} (role: {role!r})")
+    company_name = (company or "").strip().lower()
+    if company_name and company_name in hay:
+        return True, ""
+    return False, (f"neither the role ({role!r}) nor the company "
+                   f"({company!r}) appears on the page")
+
+
+def extract_resume_text(path: str) -> str:
+    """First-page text of the tailored resume (1-page resumes), for
+    grounding the reasoner's free-text answers in resume facts.
+    Returns "" when the PDF cannot be read."""
+    try:
+        text, _pages = _pdf_text_and_pages(path)
+        return text or ""
+    except (ResumeVerificationError, OSError):
+        return ""

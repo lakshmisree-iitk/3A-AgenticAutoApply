@@ -10,6 +10,11 @@ how_heard: ""
 # "Are you legally authorized to work in the US?" (Yes/No)
 us_work_authorized: ""
 
+# "Are you authorized to work in the US WITHOUT sponsorship, now or in
+# the future?" (Yes/No) — a DIFFERENT question from the one above:
+# her answer here is No. The bot never confuses the two.
+authorized_without_sponsorship: ""
+
 # "Will you now or in the future require sponsorship?" -> her answer
 # (empty = ask every time)
 requires_sponsorship: ""
@@ -23,6 +28,23 @@ work_arrangement: ""
 # "Are you comfortable working in-office N days/week?" (Yes/No)
 in_office_ok: ""
 
-# Compensation: "midpoint_of_posted_range" fills the middle of the job's
-# posted pay range (from the job YAML's pay_range). Empty = ask every time.
+# Non-compete agreements: none (answer No)
+non_compete: ""
+
+# Highest degree (text for open-text education questions)
+highest_degree: ""
+
+# Compensation: the runner computes it (top of the job's posted pay
+# range, or her preferred $200K with no range) and sets
+# compensation_value; optional comp fields are left blank. The strategy
+# key below is legacy: "top_of_posted_range" fills the top of the range
+# from the job YAML's pay_range. Empty = the runner decides.
 compensation_strategy: ""
+
+# Standard legal attestations (Sree, Nov 20, 2026): her instruction to
+# apply authorizes the bot to answer attestations that are true for her
+# — application truthfulness, standard application terms. Anything not
+# covered here (background check, arbitration, drug-test consent, ...)
+# still parks.
+certify_truthful: ""
+agree_application_terms: ""

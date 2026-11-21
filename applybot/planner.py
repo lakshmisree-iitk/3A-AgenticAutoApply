@@ -28,6 +28,7 @@ STATUSES = ("pending", "in_progress", "done", "failed", "blocked")
 STEP_IDS = [
     "blocklist-check",
     "load-page",
+    "sign-in",
     "verify-posting",
     "sponsorship-gate",
     "comp-check",
@@ -45,7 +46,10 @@ STEP_IDS = [
 _DESCRIPTIONS = {
     "blocklist-check": "Blocklist: never Starr, respect re-apply cooldowns",
     "load-page": "Load the job application page",
-    "verify-posting": "Confirm the posting is live (not removed/closed)",
+    "sign-in": "Sign in or create an account: Google sign-in for Google "
+               "careers (iPhone approval), default credentials otherwise; "
+               "create the account when none exists",
+    "verify-posting": "Confirm the posting is live and is the exact role named",
     "sponsorship-gate": "Hard gate: scan posting for no-sponsorship / "
                          "citizenship-only / clearance language",
     "comp-check": "Extract pay range; decide the compensation answer",
