@@ -5,10 +5,12 @@ structured JSON. It never touches the browser. The agent loop
 (agent.py) validates every decision against hard local guards before
 executing anything.
 
-Gemini access: API key from the GEMINI_API_KEY environment variable at
-runtime only. It is never written to disk, never logged, never echoed.
-Model defaults to gemini-3.6-flash (same as Tailor_Agent) and can be
-overridden with GEMINI_MODEL.
+Gemini access: API key from the Bitwarden vault first (item
+"3A Gemini API Key" — see applybot/vault.py and docs/BITWARDEN.md),
+falling back to the GEMINI_API_KEY environment variable. It is never
+written to disk, never logged, never echoed. Model defaults to
+gemini-3.6-flash (same as Tailor_Agent) and can be overridden with
+GEMINI_MODEL.
 """
 
 from __future__ import annotations
@@ -25,11 +27,15 @@ class ReasonError(Exception):
     """The reasoner could not produce a decision (no key, API error, ...)."""
 
 
+from applybot import vault
+
+
 def _api_key() -> str:
-    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    key = vault.get_secret("GEMINI_API_KEY")
     if not key:
         raise ReasonError(
-            "GEMINI_API_KEY is not set. Export it in this shell before "
+            "GEMINI_API_KEY is not set. Add it to the Bitwarden item "
+            "'3A Gemini API Key' or export it in this shell before "
             "running the agent; it is never stored or logged."
         )
     return key

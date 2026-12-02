@@ -32,6 +32,8 @@ from pathlib import Path
 
 import yaml
 
+from applybot import vault
+
 # ------------------------------------------------------------------
 # 1. Sponsorship hard gate
 # ------------------------------------------------------------------
@@ -382,11 +384,12 @@ def record_tracker_event(csv_path: str | Path, job_id: str, company: str,
 
 
 def solver_key_from_env() -> str:
-    """External challenge-solver key, env var only. 2CAPTCHA_API_KEY
-    takes precedence; TWOCAPTCHA_KEY is the legacy alias. Never
-    committed, never written to disk by this module."""
-    return (os.environ.get("2CAPTCHA_API_KEY", "").strip()
-            or os.environ.get("TWOCAPTCHA_KEY", "").strip())
+    """External challenge-solver key: Bitwarden vault first (item
+    "3A 2Captcha API Key"), then 2CAPTCHA_API_KEY, then the legacy
+    TWOCAPTCHA_KEY alias. Never committed, never written to disk by
+    this module."""
+    return (vault.get_secret("2CAPTCHA_API_KEY")
+            or vault.get_secret("TWOCAPTCHA_KEY"))
 
 
 # ------------------------------------------------------------------
@@ -398,19 +401,21 @@ class MissingDefaultPassword(Exception):
 
 
 def default_password_from_env() -> str:
-    """The default password for new/existing company portals, env var
-    only. This is the password Sree saved as her default (the BCG
-    login); the value is never logged, never written to disk, and
-    never committed. Raises MissingDefaultPassword with setup
-    guidance when it is not exported."""
-    password = os.environ.get("APPLYBOT_DEFAULT_PASSWORD", "").strip()
+    """The default password for new/existing company portals: Bitwarden
+    vault first (item "3A Default Password"), then the
+    APPLYBOT_DEFAULT_PASSWORD env var. This is the password Sree saved
+    as her default (the BCG login); the value is never logged, never
+    written to disk, and never committed. Raises MissingDefaultPassword
+    with setup guidance when neither source has it."""
+    password = vault.get_secret("APPLYBOT_DEFAULT_PASSWORD")
     if not password:
         raise MissingDefaultPassword(
-            "APPLYBOT_DEFAULT_PASSWORD is not exported. In the MacBook "
-            "shell before running the bot: "
-            "export APPLYBOT_DEFAULT_PASSWORD='<default password>'. "
-            "The bot never invents a password and never asks for one "
-            "in chat; without it, password sign-ins park."
+            "APPLYBOT_DEFAULT_PASSWORD is not set. Add it to the "
+            "Bitwarden item '3A Default Password' or export "
+            "APPLYBOT_DEFAULT_PASSWORD in the MacBook shell before "
+            "running the bot. The bot never invents a password and "
+            "never asks for one in chat; without it, password sign-ins "
+            "park."
         )
     return password
 

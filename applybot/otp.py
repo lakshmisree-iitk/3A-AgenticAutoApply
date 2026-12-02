@@ -10,7 +10,9 @@ dependencies, no OAuth dance. One-time setup on her MacBook:
   1. Turn on 2-Step Verification for the Google account, then create
      an App Password at myaccount.google.com/apppasswords (choose
      "Mail", macOS). Google shows a 16-character password once.
-  2. Export it in the shell before running the bot:
+  2. Put it in the Bitwarden item "3A Gmail" (username + password
+     field; see docs/BITWARDEN.md), or export it in the shell before
+     running the bot:
        export GMAIL_IMAP_USER="lakshmisreeiyengar@gmail.com"
        export GMAIL_IMAP_APP_PASSWORD="<the 16-character app password>"
      (The app password is NOT her Gmail password and is never written
@@ -30,6 +32,8 @@ import imaplib
 import os
 import re
 import time
+
+from applybot import vault
 
 IMAP_HOST_DEFAULT = "imap.gmail.com"
 IMAP_PORT_DEFAULT = 993
@@ -86,17 +90,21 @@ def extract_code(text: str) -> str | None:
 
 
 def imap_config_from_env() -> dict:
-    """IMAP settings from the environment. Raises OTPError with the
-    one-time setup steps when the app password is missing."""
-    user = os.environ.get("GMAIL_IMAP_USER", "").strip()
-    password = os.environ.get("GMAIL_IMAP_APP_PASSWORD", "").strip()
+    """IMAP settings: credentials from the Bitwarden vault first (item
+    "3A Gmail": username + password field), then the GMAIL_IMAP_USER /
+    GMAIL_IMAP_APP_PASSWORD env vars. Raises OTPError with the
+    one-time setup steps when the app password is missing from both."""
+    user = vault.get_secret("GMAIL_IMAP_USER")
+    password = vault.get_secret("GMAIL_IMAP_APP_PASSWORD")
     if not password:
         raise OTPError(
-            "Gmail OTP is not configured: export GMAIL_IMAP_APP_PASSWORD "
-            "(a Gmail App Password from myaccount.google.com/apppasswords, "
-            "not the Gmail password) and GMAIL_IMAP_USER in this shell. "
-            "Without it the bot waits for you to type the code in the "
-            "browser window instead."
+            "Gmail OTP is not configured: add the app password to the "
+            "Bitwarden item '3A Gmail' or export "
+            "GMAIL_IMAP_APP_PASSWORD (a Gmail App Password from "
+            "myaccount.google.com/apppasswords, not the Gmail "
+            "password) and GMAIL_IMAP_USER in this shell. Without it "
+            "the bot waits for you to type the code in the browser "
+            "window instead."
         )
     return {
         "host": os.environ.get("GMAIL_IMAP_HOST", IMAP_HOST_DEFAULT),

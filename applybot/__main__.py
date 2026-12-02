@@ -184,6 +184,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "check-env":
         import os
+
+        from applybot import vault
         ok = True
 
         def _check(label: str, present: bool, required: bool,
@@ -197,17 +199,19 @@ def main(argv: list[str] | None = None) -> int:
                 ok = False
 
         _check("GEMINI_API_KEY (reasoning tier)",
-               bool(os.environ.get("GEMINI_API_KEY", "").strip()), True,
+               vault.secret_present("GEMINI_API_KEY"), True,
+               "add it to the Bitwarden item '3A Gemini API Key', or "
                "export GEMINI_API_KEY='...' in this shell")
         _check("APPLYBOT_DEFAULT_PASSWORD (portal sign-in / account creation)",
-               bool(os.environ.get("APPLYBOT_DEFAULT_PASSWORD", "").strip()),
-               True, "export APPLYBOT_DEFAULT_PASSWORD='...' in this shell")
+               vault.secret_present("APPLYBOT_DEFAULT_PASSWORD"),
+               True, "add it to the Bitwarden item '3A Default Password', "
+               "or export APPLYBOT_DEFAULT_PASSWORD='...' in this shell")
         _check("2CAPTCHA_API_KEY (optional challenge service)",
-               bool(os.environ.get("2CAPTCHA_API_KEY", "").strip()
-                    or os.environ.get("TWOCAPTCHA_KEY", "").strip()),
+               bool(vault.get_secret("2CAPTCHA_API_KEY")
+                    or vault.get_secret("TWOCAPTCHA_KEY")),
                False, "supervised solving is the default without it")
         _check("GMAIL_IMAP_USER + GMAIL_IMAP_APP_PASSWORD (email codes)",
-               bool(os.environ.get("GMAIL_IMAP_APP_PASSWORD", "").strip()),
+               vault.secret_present("GMAIL_IMAP_APP_PASSWORD"),
                False, "app password from myaccount.google.com/apppasswords; "
                       "without it the bot waits for you to type codes")
         _check("profile.yaml", Path("profile.yaml").exists(), True,

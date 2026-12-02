@@ -161,8 +161,9 @@ def choose_auth_method(url: str, options: dict,
                     "email/password form: try the default credentials")
         return ("park",
                 "email/password form but APPLYBOT_DEFAULT_PASSWORD is not "
-                "exported — export it and re-run (the bot never invents "
-                "a password)")
+                "set — add it to the Bitwarden item '3A Default Password' "
+                "or export it and re-run (the bot never invents a "
+                "password)")
     if options.get("google_button"):
         # Non-Google portal offering Google SSO: default credentials
         # are the standing route, so this is not the first choice.

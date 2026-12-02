@@ -16,9 +16,10 @@ Solving order (Pachu-style):
      re-snapshots before acting.
 
 Nothing is submitted through an active challenge — the agent loop
-re-checks before any submit click. Keys live in environment
-variables at runtime only; they are never written to disk, logs, or
-the repo, and never appear in error messages.
+re-checks before any submit click. Keys come from the Bitwarden
+vault first (see applybot/vault.py), env vars as fallback; they are
+never written to disk, logs, or the repo, and never appear in error
+messages.
 """
 
 from __future__ import annotations
@@ -30,6 +31,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from applybot import vault
 
 CHALLENGE_TYPES = ("recaptcha", "hcaptcha", "cloudflare",
                    "human-verification")
@@ -166,10 +169,11 @@ class SolverError(Exception):
 
 
 def solver_key_from_env() -> str:
-    """2Captcha key, env var only. 2CAPTCHA_API_KEY takes precedence;
-    TWOCAPTCHA_KEY is the legacy alias. Never logged."""
-    return (os.environ.get("2CAPTCHA_API_KEY", "").strip()
-            or os.environ.get("TWOCAPTCHA_KEY", "").strip())
+    """2Captcha key: Bitwarden vault first (item "3A 2Captcha API Key"),
+    then 2CAPTCHA_API_KEY, then the legacy TWOCAPTCHA_KEY alias.
+    Never logged."""
+    return (vault.get_secret("2CAPTCHA_API_KEY")
+            or vault.get_secret("TWOCAPTCHA_KEY"))
 
 
 def extract_sitekey(html: str, challenge: str,

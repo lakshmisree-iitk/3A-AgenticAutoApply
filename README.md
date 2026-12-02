@@ -29,7 +29,12 @@ Fill in `standing.yaml` from `applybot/standing.example.yaml`
 (how heard, work authorization, sponsorship, relocate, in-office,
 non-compete, degree).
 
-### Environment — export in the same shell before every run
+### Secrets — Bitwarden first (see docs/BITWARDEN.md)
+
+The agent reads every secret from ONE Bitwarden vault (items named
+"3A ...") via the Bitwarden CLI. Set that up once on the MacBook
+and no shell exports are needed. The exports below still work as a
+fallback.
 
 ```bash
 # Required: the reasoning tier (Gemini). Never stored, never logged.

@@ -212,3 +212,21 @@ standing.yaml
 blocklist.yaml
 state/
 runs/
+
+# Secrets — 1Password is the only vault (see docs/1PASSWORD.md).
+# Never commit anything that could hold a credential or API key.
+.env.*
+*.env
+*.env.*
+credentials
+credentials.*
+*credentials*
+*secret*
+*.pem
+*.key
+*.p12
+*.pfx
+.op/
+op-session*
+*.local
+local*.yaml
